@@ -1,0 +1,94 @@
+import streamlit as st
+import pandas as pd
+import plotly.express as px
+
+st.set_page_config(layout="wide")
+
+@st.cache_data
+def load_data():
+    df = pd.read_excel("data.xlsx")
+    df.columns = [c.strip() for c in df.columns]
+    df['OrderDate'] = pd.to_datetime(df['OrderDate'], errors='coerce')
+    df['Month'] = df['OrderDate'].dt.to_period('M').astype(str)
+    df['Day'] = df['OrderDate'].dt.date
+    df['Contribution Margin'] = df['NMV-Sales'] - df['Total DP (COGS)']
+    return df
+
+df = load_data()
+
+st.title("📊 Startup Investor Dashboard")
+
+# Sidebar Filters
+st.sidebar.header("Filters")
+
+date_range = st.sidebar.date_input(
+    "Date Range",
+    [df['OrderDate'].min(), df['OrderDate'].max()]
+)
+
+hub = st.sidebar.multiselect("Hub", df['Hub Name'].unique())
+brand = st.sidebar.multiselect("Brand", df['Brand / Supplier Name'].unique())
+vertical = st.sidebar.multiselect("Vertical", df['Vertical'].unique())
+
+filtered = df.copy()
+
+if len(date_range) == 2:
+    filtered = filtered[
+        (filtered['OrderDate'] >= pd.to_datetime(date_range[0])) &
+        (filtered['OrderDate'] <= pd.to_datetime(date_range[1]))
+    ]
+
+if hub:
+    filtered = filtered[filtered['Hub Name'].isin(hub)]
+if brand:
+    filtered = filtered[filtered['Brand / Supplier Name'].isin(brand)]
+if vertical:
+    filtered = filtered[filtered['Vertical'].isin(vertical)]
+
+# KPI
+col1, col2, col3, col4 = st.columns(4)
+col1.metric("GMV", f"{filtered['Total TP (GMV)'].sum():,.0f}")
+col2.metric("NMV", f"{filtered['NMV-Sales'].sum():,.0f}")
+col3.metric("Margin", f"{filtered['Contribution Margin'].sum():,.0f}")
+col4.metric("Return %", f"{filtered['Return-Ratio'].mean():.2%}")
+
+# Monthly Trend
+monthly = filtered.groupby('Month').sum(numeric_only=True).reset_index()
+
+st.subheader("📈 GMV vs NMV")
+fig = px.line(monthly, x='Month', y=['Total TP (GMV)', 'NMV-Sales'])
+st.plotly_chart(fig, use_container_width=True)
+
+# Daily
+daily = filtered.groupby('Day').sum(numeric_only=True).reset_index()
+
+st.subheader("📅 Daily Trend")
+fig2 = px.line(daily, x='Day', y=['Total TP (GMV)', 'NMV-Sales'])
+st.plotly_chart(fig2, use_container_width=True)
+
+# Hub
+hub_df = filtered.groupby('Hub Name').sum(numeric_only=True).reset_index()
+
+st.subheader("🏭 Hub Performance")
+fig3 = px.bar(hub_df, x='Hub Name', y='Total TP (GMV)')
+st.plotly_chart(fig3, use_container_width=True)
+
+# Brand Pareto
+brand_df = filtered.groupby('Brand / Supplier Name').sum(numeric_only=True)\
+    .sort_values(by='Total TP (GMV)', ascending=False).reset_index()
+
+st.subheader("🏷️ Brand Pareto")
+fig4 = px.bar(brand_df.head(20), x='Brand / Supplier Name', y='Total TP (GMV)')
+st.plotly_chart(fig4, use_container_width=True)
+
+# Heatmap
+heat = filtered.pivot_table(
+    values='Return-Ratio',
+    index='Hub Name',
+    columns='Vertical',
+    aggfunc='mean'
+)
+
+st.subheader("🔥 Return Heatmap")
+fig5 = px.imshow(heat)
+st.plotly_chart(fig5, use_container_width=True)
